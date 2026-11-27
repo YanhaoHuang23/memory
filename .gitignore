@@ -1,0 +1,50 @@
+# Python and local environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.coverage
+htmlcov/
+# Datasets, checkpoints, and generated experiment artifacts
+/data/
+/datasets/
+/runs/
+/logs/
+/outputs/
+/checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.pkl
+*.pickle
+*.mat
+*.h5
+*.hdf5
+*.npz
+*.npy
+*.edf
+*.bdf
+/*.json
+*.log
+# Local agent settings, credentials, and editor files
+.env
+.env.*
+!.env.example
+.aws/
+.agents/
+.codex
+.codex/
+.claude/
+.idea/
+.vscode/
+.DS_Store
+# Private archives and writing materials
+/backups*/
+/_archive/
+*.tar
+*.tar.gz
+*.zip
