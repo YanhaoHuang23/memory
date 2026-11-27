@@ -1,116 +1,95 @@
-# NeuroMem: EEG Online Token Memory
+# Memory
 
-Persistent token memory for EmT graph-transformer EEG models. Tokens are read
-through periodic FAN keys, fused through a residual gate, and written online
-using novelty and importance scores. The bank persists across batches inside a
-training fold and is frozen during validation and testing.
+可嵌入 PyTorch 模型的持久化在线 Token Memory。训练时写入，验证和推理时只读。
+本仓库只保留记忆模块，不包含 EmT 骨干、数据集训练、预处理或实验分析脚本。
 
-This repository contains research code, dataset preparation tools, baseline
-runners, and legacy reproduction protocols. It does not include datasets,
-pretrained weights, private research materials, or historical experiment outputs.
+核心功能：周期性 FAN key、相似度检索、门控残差融合，以及基于新颖性与重要性的记忆写入。
 
-**License:** the EmT-derived code is distributed under the included
-[CBCR License 1.0](LICENSE), which permits non-commercial use and redistribution.
-This is a source-available research release with a non-commercial restriction;
-it is not an OSI-style permissive open-source release. See [attribution](THIRD_PARTY_NOTICES.md).
+## 安装
 
-[中文说明](README.zh-CN.md) · [Data formats](docs/DATASETS.md) ·
-[Experiments](docs/EXPERIMENTS.md) · [Validation](docs/VALIDATION.md)
-
-## Installation
-
-Use Python 3.10 or newer. Install a PyTorch build suitable for your machine,
-then install from the repository root:
+需要 Python 3.10+。运行时只依赖 PyTorch。
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev,analysis]"
-python -m examples.smoke_test
-python -m pytest -q
+python -m pip install -e .
+python example.py
 ```
 
-CPU is sufficient for the synthetic example and tests. Full dataset experiments
-may require a GPU and substantially more time. The initial release was checked
-with Python 3.10.19, PyTorch 2.2.2, NumPy 1.23.5, SciPy 1.14.1,
-scikit-learn 1.6.0, and einops 0.8.0; these are validation versions, not a full compatibility matrix.
+## 使用
 
-## Minimal use
+输入和输出形状均为 `(batch, sequence, dim)`，可以接在任意输出这种 token 表征的编码器之后。
 
 ```python
 import torch
-from memory import EmT_OnlineTokenMemory
+from memory import OnlineTokenMemoryFAN
 
-model = EmT_OnlineTokenMemory(num_chan=14, num_feature=4, num_class=2, mem_size=32)
-model.reset_memory()  # once at the start of every independent fold
-x = torch.randn(2, 20, 14, 4)  # batch, sequence, EEG channels, band features
-model.train()
-logits = model(x, mem_update=True)
-logits.sum().backward()
+memory = OnlineTokenMemoryFAN(dim=64, mem_size=128, mem_topk=8)
+memory.reset()  # 每个独立训练任务或 fold 开始时调用
 
-model.eval()
+tokens = torch.randn(4, 20, 64)
+output = memory(tokens, mem_update=True)  # 训练：读取并写入
+output.square().mean().backward()
+
+memory.eval()
 with torch.no_grad():
-    predictions = model(x, mem_update=False)
+    output = memory(tokens, mem_update=False)  # 验证/推理：只读
 ```
 
-`model.eval()` and `torch.no_grad()` do **not** switch off memory writes.
-Always pass `mem_update=False` during validation and testing, or call
-`model.set_mem_update(False)`. Save and restore the entire `state_dict()` to
-retain the learned parameters and persistent bank. Reset memory between folds,
-not between batches. Optional transition-write EMA context is non-persistent;
-resuming its training dynamics exactly requires additional handling.
+`eval()` 或 `torch.no_grad()` 不会自动禁止写入，必须显式传入 `mem_update=False`。
+记忆跨 batch 保留；仅在独立任务或 fold 边界重置。
+模块与输入应位于相同设备，例如 `memory.to(device)`。
 
-## Repository layout
+## 参数
 
-| Location | Purpose |
-| --- | --- |
-| `memory/` | Public model and standalone memory API |
-| `EmT_online_memory.py` | Current memory model implementation |
-| `EmT.py` | EmT comparison backbone |
-| `EmT_online_memory_old.py` | Distinct legacy implementation needed for reproduction |
-| `*_loso.py`, `seed_family_trainer.py` | Dataset training entry points |
-| `seedvig_experiment.py` | Vigilance regression and fatigue classification |
-| `preprocessing/` | DREAMER and DEAP feature preparation |
-| `docs/` | Data contracts, protocols, provenance, validation, and publishing |
-| `examples/`, `tests/` | Synthetic demo and correctness checks |
+| 参数 | 默认值 | 作用 |
+| --- | --- | --- |
+| `dim` | 必填 | Token 维度，使用至少 3 的整数 |
+| `mem_size` | 128 | 记忆容量 |
+| `mem_topk` | `None` | 检索数量，`None` 使用全部有效槽位 |
+| `lam` | 0.6 | 写入分数中新颖性的权重 |
+| `write_tau` | 0.25 | 写入阈值；实现保留每次调用首个时间步的特殊写入规则 |
+| `read_sim_tau` | 0.30 | 读取相似度阈值 |
+| `importance_mode` | `"delta"` | Token 差分重要性，或使用 `"energy"` |
+| `importance_norm` | `"batch"` | 重要性归一化，另支持 `"raw"`、`"log"` |
 
-Research runners remain at the repository root so their imports remain explicit
-and existing script invocations stay simple. Run commands from this directory.
+还保留原实现中的可选类别/受试者/站点均衡写入与 transition write，默认关闭。
+`write_labels`、`subject_ids`、`site_ids` 和 `write_confidence` 是每个 batch 样本对应的可选元数据。
+查看 `memory/core.py` 的构造函数和 `forward()` 获取完整参数。
 
-## Running experiments
+## 保存与加载
 
-Obtain each dataset separately under its own access terms, then follow
-[DATASETS.md](docs/DATASETS.md). For example:
+```python
+torch.save(memory.state_dict(), "memory.pt")
+restored = OnlineTokenMemoryFAN(dim=64, mem_size=128, mem_topk=8)
+restored.load_state_dict(torch.load("memory.pt", map_location="cpu", weights_only=True))
+```
+
+构造参数需要自行记录并保持一致；`state_dict()` 保存可训练参数及持久化记忆槽位。
+可选 transition write 使用的 EMA 上下文不包含在 `state_dict()` 中，因此不能据此保证精确续训。
+旧完整 EmT 模型 checkpoint 的 `memory.*` 子键需去掉前缀后再加载到独立模块。
+
+## 文件
+
+```text
+memory/
+  core.py          # 唯一核心实现
+  __init__.py      # 公共导出
+example.py         # 合成 token 的最小示例
+tests/            # 记忆状态和反向传播检查
+pyproject.toml     # 安装及依赖配置
+```
+
+## 验证
 
 ```bash
-python -m preprocessing.prepare_dreamer_features \
-  --mat_path data/DREAMER/DREAMER.mat \
-  --out_dir data/DREAMER/DREAMER_pre/valence --label_mode valence
-
-mkdir -p runs
-python dreamer_online_loso.py \
-  --data_dir data/DREAMER/DREAMER_pre/valence \
-  --memory_impl current --no_train_shuffle --save_name runs/dreamer_memory.json
-
-python seedvig_experiment.py --mode single --method memory \
-  --task regression --protocol forward_temporal \
-  --base_dir data/SEED-VIG --cuda_device 0 \
-  --save_name runs/seedvig_memory.json
+python -m pip install -e ".[dev]"
+python -m pytest -q
 ```
 
-See [EXPERIMENTS.md](docs/EXPERIMENTS.md) for other datasets, baselines, and legacy
-protocols. No performance improvement is claimed by this cleanup release.
-Historical runs used differing protocols; retaining the code does not establish
-fair comparisons or reproduce historical results. Full training has not been
-rerun for this release. See [REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md).
+测试覆盖记忆容量、跨调用保留、冻结读取、重置、checkpoint 和接入其他 PyTorch 层后的反向传播。
+当前版本将原实现的三个核心类独立提取，未修改记忆算法。未在此版本中重新运行数据集实验，
+也不提供性能提升或基准结果主张。
 
-## Attribution and contributions
+## 许可
 
-EmT: Yi Ding et al., *EmT: A Novel Transformer for Generalized Cross-subject EEG
-Emotion Recognition*, IEEE TNNLS, DOI: 10.1109/TNNLS.2025.3552603.
-The original attribution and license are preserved in this repository. No new
-paper DOI, author list, or publication status is asserted for NeuroMem.
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. To upload this
-release to your own GitHub repository, follow [PUBLISHING.md](docs/PUBLISHING.md).
+保留原工作目录随附的 [CBCR 非商业许可](LICENSE) 和 [来源说明](THIRD_PARTY_NOTICES.md)。
+移除实验与 EmT 骨干文件并不在本次整理中自动变更许可。

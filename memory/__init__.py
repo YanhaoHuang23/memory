@@ -1,5 +1,5 @@
-"""Public API for EEG online token memory."""
-from EmT_online_memory import EmT_OnlineTokenMemory, FANKeyEncoder, OnlineTokenMemoryFAN
+"""Standalone persistent token memory for PyTorch models."""
+from .core import FANKeyEncoder, GatedResidualFuse, OnlineTokenMemoryFAN
 
-__all__ = ["EmT_OnlineTokenMemory", "FANKeyEncoder", "OnlineTokenMemoryFAN"]
-__version__ = "0.1.0"
+__all__ = ["FANKeyEncoder", "GatedResidualFuse", "OnlineTokenMemoryFAN"]
+__version__ = "0.2.0"

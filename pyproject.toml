@@ -4,24 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neuromem-eeg"
-version = "0.1.0"
-description = "Persistent online token memory for EmT EEG models"
+version = "0.2.0"
+description = "Standalone online token memory with periodic FAN keys"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "LicenseRef-CBCR-1.0"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
-dependencies = [
-  "torch>=2.0", "numpy>=1.23.5,<2", "scipy>=1.10",
-  "scikit-learn>=1.2", "einops>=0.6",
-]
+dependencies = ["torch>=2.0"]
 
 [project.optional-dependencies]
-analysis = ["matplotlib>=3.7"]
-dev = ["pytest>=7", "build>=1"]
+dev = ["pytest>=7"]
 
 [tool.setuptools]
-packages = ["memory", "preprocessing", "examples"]
-py-modules = ["EmT", "EmT_online_memory", "EmT_online_memory_old", "analyze_seedvig_csft_loso", "binary_emt_loso", "deap_online_loso", "deap_online_loso_arousal", "dreamer_cross_subject_masking", "dreamer_fewshot_current", "dreamer_masking_sensitivity", "dreamer_online_arousal_loso", "dreamer_online_dominance_loso", "dreamer_online_loso", "dreamer_retrieval_case_study", "emt_seed_family_trainer", "loss_utils", "paired_single_seed_statistics", "plot_seedvig_figures", "run_seed_cross_session_fixed32", "run_seed_fewshot_personalization", "run_seed_fixed_legacy_metrics", "seed_family_trainer", "seed_online_memory_legacy_protocol", "seed_original_emt_legacy_protocol", "seedvig_experiment", "seedvig_standard_baselines", "summarize_seed_cross_session_results"]
+packages = ["memory"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

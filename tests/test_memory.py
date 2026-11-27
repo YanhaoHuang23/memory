@@ -3,7 +3,7 @@ import copy
 import pytest
 import torch
 
-from memory import EmT_OnlineTokenMemory, OnlineTokenMemoryFAN
+from memory import OnlineTokenMemoryFAN
 
 
 @pytest.fixture(autouse=True)
@@ -49,25 +49,48 @@ def test_reset_removes_previous_fold_and_matches_fresh_bank():
     assert not memory._ema_initialized.item()
 
 
-def make_model():
-    return EmT_OnlineTokenMemory(
-        num_chan=4, num_feature=3, num_class=2, hidden_graph=8,
-        layers_graph=(1, 1), layers_transformer=1, num_head=2,
-        dim_head=4, dropout=0.0, mem_size=4, mem_write_tau=-1.0,
+
+def test_disk_checkpoint_restores_output_and_memory(tmp_path):
+    memory = bank()
+    tokens = torch.randn(2, 3, 8)
+    memory(tokens, mem_update=True)
+    with torch.no_grad():
+        expected = memory(tokens, mem_update=False)
+    path = tmp_path / "memory.pt"
+    torch.save(memory.state_dict(), path)
+    restored = bank()
+    restored.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    assert restored.mem_len.item() == memory.mem_len.item() > 0
+    with torch.no_grad():
+        torch.testing.assert_close(restored(tokens, mem_update=False), expected)
+
+
+def test_memory_integrates_with_encoder_and_head():
+    encoder = torch.nn.Linear(6, 8)
+    memory = bank()
+    head = torch.nn.Linear(8, 2)
+    logits = head(memory(encoder(torch.randn(2, 3, 6)), mem_update=True)).mean(dim=1)
+    loss = torch.nn.functional.cross_entropy(logits, torch.tensor([0, 1]))
+    loss.backward()
+    for layer in (encoder, head, memory.fuse):
+        gradients = [p.grad for p in layer.parameters() if p.grad is not None]
+        assert gradients and all(torch.isfinite(g).all() for g in gradients)
+
+
+def test_balanced_metadata_and_transition_state_freeze():
+    memory = OnlineTokenMemoryFAN(
+        dim=8, mem_size=8, write_tau=-1.0, n_classes=2,
+        class_balanced=True, subject_balanced=True, site_balanced=True,
+        transition_write=True,
     )
-
-
-def test_disk_checkpoint_restores_predictions_and_memory(tmp_path):
-    model = make_model()
-    x = torch.randn(2, 3, 4, 3)
-    model(x, mem_update=True).sum().backward()
-    model.eval()
-    with torch.no_grad():
-        expected = model(x, mem_update=False)
-    path = tmp_path / 'checkpoint.pt'
-    torch.save(model.state_dict(), path)
-    restored = make_model().eval()
-    restored.load_state_dict(torch.load(path, map_location='cpu', weights_only=True))
-    assert restored.memory.mem_len.item() == model.memory.mem_len.item() > 0
-    with torch.no_grad():
-        torch.testing.assert_close(restored(x, mem_update=False), expected)
+    x = torch.randn(2, 4, 8)
+    metadata = dict(write_labels=torch.tensor([0, 1]), subject_ids=torch.tensor([3, 4]),
+                    site_ids=torch.tensor([1, 2]), write_confidence=torch.tensor([0.8, 0.9]))
+    memory(x, mem_update=True, **metadata)
+    assert memory._ema_initialized.item()
+    assert (memory.mem_y[:memory.mem_len] >= 0).all()
+    before = {name: value.clone() for name, value in memory.named_buffers()}
+    memory(x, mem_update=False, **metadata)
+    assert all(torch.equal(before[name], value) for name, value in memory.named_buffers())
+    memory.reset()
+    assert not memory._ema_initialized.item() and memory.mem_len.item() == 0

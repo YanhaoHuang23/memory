@@ -1,5 +1,0 @@
-torch>=2.0
-numpy>=1.23.5,<2
-scipy>=1.10
-scikit-learn>=1.2
-einops>=0.6
